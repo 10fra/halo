@@ -176,17 +176,27 @@ def _filter_vlm_over_length(
     """Drop rows whose rendered text alone exceeds ``max_length``; vision tokens stay uncounted, the collator being the
     exact backstop. The all-dropped refusal is world-agreed, since a presharded corpus counts per rank."""
 
-    def fits(row) -> bool:
-        # The collator's own render, template variables and the closed last turn included, so the filter measures the
-        # sequence it collates.
-        history = row["history"] if measured_history is None else measured_history(row["history"], row)
-        text = render_vlm_training_text(processor, tokenizer, history, eos_token_ids, **vlm_row_template_kwargs(row))
-        return len(tokenizer(text, add_special_tokens=False)["input_ids"]) <= max_length
+    def fits(batch) -> list[bool]:
+        # Batched, as the per-row filter builds each row from every column and so decodes images no render reads; the
+        # lazy batch decodes only the columns named here. One closure, so the cache key sees every value it captures.
+        columns = [column for column in batch if column != "images"]
+        kept = []
+        for values in zip(*(batch[column] for column in columns), strict=True):
+            row = dict(zip(columns, values, strict=True))
+            # The collator's own render, template variables and the closed last turn included, so the filter measures
+            # the sequence it collates.
+            history = row["history"] if measured_history is None else measured_history(row["history"], row)
+            text = render_vlm_training_text(
+                processor, tokenizer, history, eos_token_ids, **vlm_row_template_kwargs(row)
+            )
+            kept.append(len(tokenizer(text, add_special_tokens=False)["input_ids"]) <= max_length)
+        return kept
 
     before = dataset_total_size(ds)
     ds = coordinated_filter(
         ds,
         fits,
+        batched=True,
         desc="Dropping over-length VLM rows",
         num_proc=num_proc,
     )
