@@ -3,7 +3,7 @@
 Aligns predicted <body> words against the original input transcription using
 SequenceMatcher and copies original words back into the predicted XML tree
 while preserving inline entity boundaries (<persName>, <placeName>) and all
-block tags. Intended as an honest baseline showing how much of the fidelity
+block tags. Intended as a baseline showing how much of the fidelity
 gain requires fine-tuning versus post-processing.
 
 Usage:
