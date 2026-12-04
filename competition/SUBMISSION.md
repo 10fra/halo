@@ -34,11 +34,68 @@ Retained rows, stored bytes, token IDs, and all training batches matched on both
 
 ## How to reproduce
 
-The timed command is pending owner selection. From `vlm-preparation`, rebuild the distinct corpus before starting a timed run.
+Run the same command from the base checkout and from `vlm-preparation`. Replace `DATASET_REVISION` with the commit hash of the [2,000-page dataset copy](https://huggingface.co/datasets/13fragments/halo-vlm-preparation-pages). The command downloads and caches the corpus and processor before preparation. It then prints a digest of the retained rows' input IDs and labels.
+
+<details>
+<summary>Reproduction command</summary>
 
 ```bash
-HF_DATASETS_CACHE=/dev/shm/halo_bench python competition/fetch_vlm_corpus.py "$HALO_DATA_ROOT/vlm-corpus"
+bash <<'BASH'
+set -eu
+mkdir -p /dev/shm/halo_bench
+scratch=$(mktemp -d /dev/shm/halo_bench/vlm_prepare.XXXXXXXX)
+trap 'rm -rf -- "$scratch"' EXIT
+export HF_DATASETS_CACHE="$scratch/datasets" TMPDIR="$scratch"
+export HF_HUB_DISABLE_IMPLICIT_TOKEN=1 HF_HUB_DISABLE_TELEMETRY=1 CUDA_VISIBLE_DEVICES=
+export TOKENIZERS_PARALLELISM=false HF_DATASETS_DISABLE_PROGRESS_BARS=1
+export PYTHONPATH="$PWD" PYTHONDONTWRITEBYTECODE=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+python - <<'PY'
+import hashlib, json, os
+from pathlib import Path
+from time import perf_counter
+from types import SimpleNamespace
+from datasets import DatasetDict, load_from_disk
+from huggingface_hub import snapshot_download
+from transformers import AutoConfig, AutoProcessor
+from halo.data.collators.vlm import VLMDataCollator
+from halo.data.pipeline.vlm_rows import prepare_vlm_dataset
+from halo.data.turn_markers import resolve_eos_token_ids
+
+corpus = os.getenv("VLM_CORPUS_DIR") or Path(snapshot_download(
+    repo_id="13fragments/halo-vlm-preparation-pages", repo_type="dataset",
+    revision="DATASET_REVISION", token=False, allow_patterns=["corpus/*"],
+)) / "corpus"
+model = os.getenv("VLM_PROCESSOR_DIR") or snapshot_download(
+    "Qwen/Qwen3.5-4B", revision="851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a",
+    allow_patterns=["*.json", "*.txt", "*.jinja"], token=False,
+)
+processor = AutoProcessor.from_pretrained(model, local_files_only=True)
+tokenizer = processor.tokenizer
+config = AutoConfig.from_pretrained(model, local_files_only=True)
+rows = DatasetDict(train=load_from_disk(str(corpus)))
+assert len(rows["train"]) == 2000, "Expected 2,000 source rows"
+args = SimpleNamespace(
+    dataset="dh-unibe/image-text_kurrent-xix", conversation_field="texts", images_field="images",
+    system_prompt=None, model_supports_system_role=True, tools_field=None, reasoning_effort_field=None,
+    interleaved_thinking=False, train_on_completions_only=True, assistant_message_template="<|im_start|>assistant\n",
+)
+eos = resolve_eos_token_ids(tokenizer, config, None)
+start = perf_counter()
+train = prepare_vlm_dataset(rows, args, processor, tokenizer, 512, 16, eos_token_ids=eos)["train"]
+print(f"prepare_s={perf_counter() - start:.6f} rows_kept={len(train)}", flush=True)
+collate = VLMDataCollator(processor, tokenizer, 65536, train_on_completions_only=True,
+                         response_prompt_template=args.assistant_message_template, model_config=config)
+digest = hashlib.sha256()
+for row in train:
+    batch = collate([row])
+    tokens = [batch[key][0].tolist() for key in ("input_ids", "labels")]
+    digest.update((json.dumps(tokens, separators=(",", ":")) + "\n").encode())
+print(f"token_sha256={digest.hexdigest()}")
+PY
+BASH
 ```
+
+</details>
 
 The measurements used one AMD Ryzen AI Max+ 395 workstation with 16 physical cores, outside the Halo image.
 
