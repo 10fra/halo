@@ -1,0 +1,62 @@
+# Halo SFT LoRA config: Gemma 4 26B-A4B TEI letter encoding (1x H200, text-only LM LoRA).
+# Launch: torchrun --nproc_per_node=1 scripts/training/sft.py <this config>
+
+# --- Model ---
+model_name_or_path: google/gemma-4-26B-A4B-it
+moe_balancing: none
+
+# --- Dataset ---
+dataset: ./data/wega_sft_ds
+conversation_field: prompt
+train_on_completions_only: true
+assistant_message_template: "<|turn>model\n"
+pad_token: <pad>
+
+# --- Parallelism & MoE precision (single-GPU frozen MoE trunk + LM LoRA) ---
+expert_parallel_size: 1
+fp32_experts: false
+
+# --- Attention & packing ---
+attn_implementation: sdpa
+packing: true
+max_length: 8192
+
+# --- LoRA (language model projections only, per Gemma 4 MoE cookbook) ---
+use_peft: true
+lora_r: 16
+lora_alpha: 32
+lora_target_modules:
+  - q_proj
+  - k_proj
+  - v_proj
+  - o_proj
+
+# --- Training ---
+per_device_train_batch_size: 1
+per_device_eval_batch_size: 1
+gradient_accumulation_steps: 4
+num_train_epochs: 2.0
+gradient_checkpointing: true
+gradient_checkpointing_kwargs:
+  use_reentrant: false
+seed: 42
+
+# --- Optimizer & LR schedule ---
+learning_rate: 1.0e-04
+lr_scheduler_type: cosine
+warmup_steps: 10
+
+# --- Checkpointing & evaluation ---
+eval_strategy: steps
+eval_steps: 36
+save_strategy: epoch
+save_total_limit: 2
+save_only_model: true
+output_dir: ./outputs/gemma4-26b-tei-lora
+
+# --- Logging & dataloader ---
+logging_steps: 1
+logging_first_step: true
+report_to: none
+remove_unused_columns: false
+dataloader_num_workers: 2
