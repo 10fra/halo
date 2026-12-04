@@ -23,7 +23,7 @@ schema: 1
 #   optimization    opt-<model>   make Halo train that model faster or with less memory
 #   post-training   ft-<model>    post-train that model with Halo so it gets better at something useful
 # The models: gpt-oss, gemma, mistral, inkling, nemotron, hf, meta.
-track: ""
+track: "opt-hf"
 
 # Best-use tracks this project also enters, one per partner platform you used:
 #   modal, baseten, nebius (Token Factory), openrouter, firecrawl, lovable, white-circle
@@ -31,15 +31,17 @@ track: ""
 partner_tracks: []
 
 # One line naming what you did, for example "Fused MoE router removes two host syncs per layer".
-title: ""
+title: "Decode and encode each VLM image once in Halo's data preparation"
 
 # What you changed, where, and why it is better. Anyone can read it once you push this file to your public fork.
-description: ""
+description: >-
+  Halo's vision-language row map decodes each stored image once and gives Arrow image bytes that are already
+  encoded. The length filter reads the columns needed to render text and skips image decoding.
 
 # The commit of whitecircle/halo's competition branch that your work starts from: 40 lowercase hex
 # characters. It has to be a Halo commit, not one of your own. setup.sh fills it in. Everything between it
 # and the submitted commit is your submission.
-base_commit: ""
+base_commit: "2e91de0e3aab1387d608845ecc3ec119c7924775"
 
 # ------------------------------------------------------------------------------------------------------------
 # 2. How we run it                                                                              (every track)
@@ -56,8 +58,8 @@ base_commit: ""
 run:
   command: ""       # ONE command that reproduces your result
   config: ""        # path of the configuration it uses, if any
-  gpus: 1           # GPUs it needs, 1 to 8, on one node
-  hardware: ""      # GPU type you measured on: H100 | H200 | B200 | B300 | RTX 6000 PRO. You are ranked per type.
+  gpus: 0           # CPU preparation uses no GPU.
+  hardware: "CPU"   # The reference preparation rows report CPU only.
   minutes: null     # how long the command takes on that hardware
 
 # ------------------------------------------------------------------------------------------------------------
@@ -68,18 +70,32 @@ run:
 # and the same data. With a reference row, python scripts/benchmarks/reference/compare.py run measures both,
 # and compare.py report prints the block for this section (README, "Measuring an optimization").
 result:
-  metric: ""        # what you measured, for example "tokens per second per GPU" or "task success"
-  unit: ""
-  baseline: null    # headline number WITHOUT your change (base commit, or the base model)
-  value: null       # the same WITH it
-  repeats: null     # how many times you measured each side. At least 3.
+  metric: "Input rows per second over the whole cold VLM preparation"
+  unit: "rows/s"
+  baseline: 61.9963
+  value: 144.9275
+  repeats: 5
   seed: null
-  conditions: ""    # anything else that fixes the measurement: batch size, context length, sampling settings
+  conditions: >-
+    The headline is 2,000 distinct pages and 16 workers pinned to CPUs 0–15. Median preparation took
+    32.26 s on base and 13.80 s with the change, a 57.2% reduction. The five cold runs per side at each point
+    time the full prepare_vlm_dataset call with a fresh datasets cache and a text length limit of 512 tokens.
+    The clock starts after the corpus and the Qwen/Qwen3.5-4B processor at revision 851bf6e8 are loaded.
+    The second corpus concatenates ten copies of the 221 transcribed rows from the first seven shards for 2,210
+    input rows. The other medians in base/change seconds are 132.93/50.42 and 28.91/13.22 for distinct pages with
+    1 and 24 workers, and 114.11/41.94, 14.17/7.44, and 13.75/7.79 for repeated pages with 1, 16, and 24 workers.
+    The headline rates use the displayed median seconds. The other rates use the full timing precision.
   # Every point you measured, slowdowns included, and every point your category requires. A submission that
   # leaves one out isn't judged. For SFT step time the required points are sequence lengths 1k, 2k, 4k, 8k,
   # 16k and 32k, each at batch size 1 and at the largest batch that fits. Long-context work also needs 64k
   # and 128k.
-  points: []        # - {label: "seq 4k, batch 1", baseline: 41200, value: 48900}
+  points:
+    - {label: "2,000 distinct pages, 1 worker", baseline: 15.0452, value: 39.6696}
+    - {label: "2,000 distinct pages, 16 workers", baseline: 61.9963, value: 144.9275}
+    - {label: "2,000 distinct pages, 24 workers", baseline: 69.1909, value: 151.2496}
+    - {label: "2,210 repeated rows, 1 worker", baseline: 19.3666, value: 52.6938}
+    - {label: "2,210 repeated rows, 16 workers", baseline: 155.9449, value: 297.0171}
+    - {label: "2,210 repeated rows, 24 workers", baseline: 160.6945, value: 283.8084}
 
 # ------------------------------------------------------------------------------------------------------------
 # 4. Optimization tracks                                                                         (opt-* only)
@@ -89,12 +105,13 @@ optimization:
   # A reference row gives it (README, "Measuring an optimization").
   # You are compared with submissions of the same category. Mistral Small 4 and Nemotron have no online RL in Halo
   # yet: for them async-rl means offline RL (offline GRPO) and weight-sync means weight loading only.
-  category: ""
+  category: "data-processing"
   # We recommend FineWeb to test on. Name the dataset and subset you measured on, and if it is not FineWeb,
   # explain why in `dataset_reason`.
-  dataset: ""
-  subset: ""
-  dataset_reason: ""
+  dataset: "dh-unibe/image-text_kurrent-xix"
+  subset: "2,000 distinct pages, revision 20743e9f"
+  dataset_reason: >-
+    FineWeb has no images. The change affects only image rows. The reference kit measures text-only data processing.
   post: ""          # Optional: address of your post on X (https://x.com/<you>/status/<number>) about your
                     # optimization, with a link to your writeup. Recommended for your final submission.
 
@@ -149,17 +166,27 @@ final_review: false
 #      https://huggingface.co/ address here. An archive under 10 MB can be committed instead: list its path,
 #      for example trajectories.tar.gz.
 trajectories: []
-builds_on: []       # anyone else's published work you reused. You only get credit for what you add on top.
-writeup: ""         # address of your writeup on your HuggingFace Space or on Lovable, open to anyone
+builds_on:
+  - "dh-unibe/image-text_kurrent-xix (MIT), https://huggingface.co/datasets/dh-unibe/image-text_kurrent-xix/tree/20743e9f"
+  - "Qwen/Qwen3.5-4B processor files (Apache-2.0), https://huggingface.co/Qwen/Qwen3.5-4B/tree/851bf6e8"
+writeup: "https://huggingface.co/spaces/13fragments/halo-vlm-preparation"  # open to anyone
                     # without signing in. Required with final_review: true. Keep it online until results
                     # are out. Cover: what you did and why, method, results, how to
                     # reproduce, third-party materials, your team lead (Team lead: @your-github-handle), and
                     # a "Platforms used" section.
 artifacts: []       # paths with logs, traces or profiles
-agents: []          # coding agents used: - {name: "Claude Code", model: "..."}
-notes: ""           # free form: anything else the judges should know
-limitations: ""     # free form: where it does not help, what it costs, what you did not test
+agents:
+  - {name: "Codex", model: "GPT-6"}
+  - {name: "Claude Code", model: "Claude"}
+notes: >-
+  The change in halo/ has 43 lines. Retained rows, stored bytes, token IDs, and all training batches matched
+  the base on both corpora. The second patch uses the lazy-row interface in datasets 5.0.1, pinned in Halo's uv.lock.
+limitations: >-
+  The second patch uses private datasets names. A lazy-row attribute rename in a later 5.x release stops
+  preparation with an AttributeError before it returns any rows. The map still re-encodes images as lossy JPEG
+  at quality 75, a separate upstream defect. Measurements used one AMD Ryzen AI Max+ 395 workstation with
+  16 physical cores, outside the Halo image. The benchmark measures data preparation. Full training time is unmeasured.
 # Name the exact model you worked on as `model` under `extra`, by its Hub ID: submissions are compared on the same
 # model and GPU type. If you measured with a reference row, also name it as `reference_row`.
 # Every value under `extra` is a quoted string.
-extra: {}           # for example {model: "openai/gpt-oss-20b", reference_row: "gpt-oss-20b-sft-ep8"}
+extra: {model: "Qwen/Qwen3.5-4B"}
