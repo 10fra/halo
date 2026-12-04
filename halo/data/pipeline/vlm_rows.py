@@ -116,6 +116,8 @@ def build_vlm_row_processor(
     tools_field: str | None = None,
     reasoning_effort_field: str | None = None,
     images_field: str | None = None,
+    *,
+    encode_images: bool = False,
 ) -> Callable[[dict[str, Any]], dict[str, Any]]:
     """Images extracted, the conversation reshaped into history. No tokenizer: the render runs later in
     ``VLMDataCollator``, so output and cache key are tokenizer-independent."""
@@ -150,7 +152,8 @@ def build_vlm_row_processor(
 
         return {
             "history": history,
-            "images": images,
+            # The Arrow writer encodes a list's first PIL image to probe it, then encodes it again.
+            "images": [datasets.Image().encode_example(image) for image in images] if encode_images else images,
             "tools_json": tools_json,
             "reasoning_effort": resolve_row_reasoning_effort(row, reasoning_effort_field),
         }
@@ -255,6 +258,7 @@ def prepare_vlm_dataset(
         reject_missing_render_column(ds, str(args.dataset), "images_field", args.images_field)
     cache_key_extras = {
         "conversation_field": args.conversation_field,
+        "encode_images": True,
         "system_prompt": args.system_prompt,
         "model_supports_system_role": args.model_supports_system_role,
         **template_column_kwargs(args),
