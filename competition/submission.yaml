@@ -57,14 +57,14 @@ finetune:
   generated_with: []
   eval_command: "bash competition/eval/run_vllm_eval.sh --model google/gemma-4-26B-A4B-it --adapter 13fragments/gemma-4-26b-a4b-wega-tei-lora --data data/processed/test.jsonl --repair --out-dir outputs/eval_tuned"
   eval_data: "https://huggingface.co/datasets/13fragments/wega-tei-letters"
-  post: ""
+  post: "https://x.com/13fragmentsHQ/status/2128872506052276690"
 
 partner:
   used: "Modal (1x H200 for all Halo LoRA training, streaming adapter merge, unified vLLM 0.32.0 bf16 TEI and general-skills evaluations, and vllm serve parity checks; ~77 GPU-min, ~$5.40) and OpenRouter (initial 30-letter gate check and 150-letter base model cross-check on google/gemma-4-26b-a4b-it; ~$0.09)."
   url: "https://huggingface.co/spaces/13fragments/wega-tei-gemma4"
   video: ""
 
-final_review: false
+final_review: true
 trajectories: []
 builds_on:
   - "Carl-Maria-von-Weber-Gesamtausgabe (WeGA) data package v4.14.0, Zenodo record 21039464 (https://zenodo.org/records/21039464, CC BY 4.0)"
