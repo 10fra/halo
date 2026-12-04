@@ -6,6 +6,7 @@ from typing import Any
 
 import datasets
 from datasets.features import Json
+from datasets.formatting.formatting import LazyRow
 from PIL import Image
 
 from halo.data.conversation import (
@@ -120,6 +121,20 @@ def build_vlm_row_processor(
     ``VLMDataCollator``, so output and cache key are tokenizer-independent."""
 
     def process_row(row: dict[str, Any]) -> dict[str, Any]:
+        # datasets probes a list's first image by decoding it, then decodes it again with the list.
+        # Materialize the stored list once with its own image feature, retaining its mode and EXIF handling.
+        if isinstance(row, LazyRow) and images_field in row.keys_to_format and row.formatter.features is not None:
+            feature = row.formatter.features[images_field]
+            if (
+                isinstance(feature, (datasets.List, datasets.LargeList))
+                and isinstance(feature.feature, datasets.Image)
+                and feature.feature.decode
+                and (stored := row.pa_table[images_field][0].as_py()) is not None
+            ):
+                row[images_field] = [
+                    feature.feature.decode_example(value) if value is not None else None for value in stored
+                ]
+
         history, images = build_vlm_history(
             row[conversation_field],
             row.get(images_field) if images_field else None,
