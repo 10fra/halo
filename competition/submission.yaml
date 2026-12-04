@@ -67,20 +67,19 @@ run:
     export TOKENIZERS_PARALLELISM=false HF_DATASETS_DISABLE_PROGRESS_BARS=1
     export PYTHONPATH="$PWD" PYTHONDONTWRITEBYTECODE=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
     python - <<'PY'
-    import hashlib, json, os
+    import hashlib, os
     from pathlib import Path
     from time import perf_counter
     from types import SimpleNamespace
     from datasets import DatasetDict, load_from_disk
     from huggingface_hub import snapshot_download
     from transformers import AutoConfig, AutoProcessor
-    from halo.data.collators.vlm import VLMDataCollator
     from halo.data.pipeline.vlm_rows import prepare_vlm_dataset
     from halo.data.turn_markers import resolve_eos_token_ids
 
     corpus = os.getenv("VLM_CORPUS_DIR") or Path(snapshot_download(
         repo_id="13fragments/halo-vlm-preparation-pages", repo_type="dataset",
-        revision="DATASET_REVISION", token=False, allow_patterns=["corpus/*"],
+        revision="3662be30eb14b3eb3477b083de71afcec8bb7ae3", token=False, allow_patterns=["corpus/*"],
     )) / "corpus"
     model = os.getenv("VLM_PROCESSOR_DIR") or snapshot_download(
         "Qwen/Qwen3.5-4B", revision="851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a",
@@ -100,20 +99,29 @@ run:
     start = perf_counter()
     train = prepare_vlm_dataset(rows, args, processor, tokenizer, 512, 16, eos_token_ids=eos)["train"]
     print(f"prepare_s={perf_counter() - start:.6f} rows_kept={len(train)}", flush=True)
-    collate = VLMDataCollator(processor, tokenizer, 65536, train_on_completions_only=True,
-                             response_prompt_template=args.assistant_message_template, model_config=config)
     digest = hashlib.sha256()
-    for row in train:
-        batch = collate([row])
-        tokens = [batch[key][0].tolist() for key in ("input_ids", "labels")]
-        digest.update((json.dumps(tokens, separators=(",", ":")) + "\n").encode())
-    print(f"token_sha256={digest.hexdigest()}")
+    def feed(value):
+        if isinstance(value, (bytes, bytearray)):
+            digest.update(value)
+        elif isinstance(value, dict):
+            for key in sorted(value):
+                feed(key)
+                feed(value[key])
+        elif isinstance(value, list):
+            for item in value:
+                feed(item)
+        else:
+            digest.update(repr(value).encode())
+    for batch in train.with_format("arrow").iter(batch_size=64):
+        for row in batch.to_pylist():
+            feed(row)
+    print(f"stored_rows_sha256={digest.hexdigest()}")
     PY
     BASH
   config: ""        # path of the configuration it uses, if any
   gpus: 1           # Template minimum. The command uses no GPU.
   hardware: "CPU"   # The reference preparation rows report CPU only.
-  minutes: 24       # Download and four preparation launches, excluding digest checks.
+  minutes: 3        # Four launches of 18 to 44 s each, plus a one-time 2.6 GB download.
 
 # ------------------------------------------------------------------------------------------------------------
 # 3. What you measured                                                                          (every track)
@@ -210,7 +218,7 @@ partner:
 #   - Before the cutoff, for the judged submission: publish your writeup (below), post on X for a
 #     post-training track (finetune.post), push your final code to your public fork, and make your HuggingFace
 #     model and datasets public. Push nothing after the cutoff, to GitHub or to HuggingFace.
-final_review: false
+final_review: true
 # TRAJECTORIES. Some tracks judge how you worked with coding agents and models. If you used agents and don't
 # submit your trajectories, you're not in those tracks. A submission without trajectories is still judged.
 # Trajectories are the session logs your agents saved while you worked, from your own harness too. Send only

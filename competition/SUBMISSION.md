@@ -34,7 +34,7 @@ Retained rows, stored bytes, token IDs, and all training batches matched on both
 
 ## How to reproduce
 
-Run the same command from the base checkout and from `vlm-preparation`. Replace `DATASET_REVISION` with the commit hash of the [2,000-page dataset copy](https://huggingface.co/datasets/13fragments/halo-vlm-preparation-pages). The command downloads and caches the corpus and processor before preparation. It then prints a digest of the retained rows' input IDs and labels.
+Run the same command from the base checkout and from `vlm-preparation`. The command pins the [2,000-page dataset copy](https://huggingface.co/datasets/13fragments/halo-vlm-preparation-pages) at commit `3662be30`. The command downloads and caches the corpus and processor before preparation. It then prints a SHA-256 digest of every stored row, so the two trees can be compared.
 
 <details>
 <summary>Reproduction command</summary>
@@ -50,20 +50,19 @@ export HF_HUB_DISABLE_IMPLICIT_TOKEN=1 HF_HUB_DISABLE_TELEMETRY=1 CUDA_VISIBLE_D
 export TOKENIZERS_PARALLELISM=false HF_DATASETS_DISABLE_PROGRESS_BARS=1
 export PYTHONPATH="$PWD" PYTHONDONTWRITEBYTECODE=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
 python - <<'PY'
-import hashlib, json, os
+import hashlib, os
 from pathlib import Path
 from time import perf_counter
 from types import SimpleNamespace
 from datasets import DatasetDict, load_from_disk
 from huggingface_hub import snapshot_download
 from transformers import AutoConfig, AutoProcessor
-from halo.data.collators.vlm import VLMDataCollator
 from halo.data.pipeline.vlm_rows import prepare_vlm_dataset
 from halo.data.turn_markers import resolve_eos_token_ids
 
 corpus = os.getenv("VLM_CORPUS_DIR") or Path(snapshot_download(
     repo_id="13fragments/halo-vlm-preparation-pages", repo_type="dataset",
-    revision="DATASET_REVISION", token=False, allow_patterns=["corpus/*"],
+    revision="3662be30eb14b3eb3477b083de71afcec8bb7ae3", token=False, allow_patterns=["corpus/*"],
 )) / "corpus"
 model = os.getenv("VLM_PROCESSOR_DIR") or snapshot_download(
     "Qwen/Qwen3.5-4B", revision="851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a",
@@ -83,21 +82,30 @@ eos = resolve_eos_token_ids(tokenizer, config, None)
 start = perf_counter()
 train = prepare_vlm_dataset(rows, args, processor, tokenizer, 512, 16, eos_token_ids=eos)["train"]
 print(f"prepare_s={perf_counter() - start:.6f} rows_kept={len(train)}", flush=True)
-collate = VLMDataCollator(processor, tokenizer, 65536, train_on_completions_only=True,
-                         response_prompt_template=args.assistant_message_template, model_config=config)
 digest = hashlib.sha256()
-for row in train:
-    batch = collate([row])
-    tokens = [batch[key][0].tolist() for key in ("input_ids", "labels")]
-    digest.update((json.dumps(tokens, separators=(",", ":")) + "\n").encode())
-print(f"token_sha256={digest.hexdigest()}")
+def feed(value):
+    if isinstance(value, (bytes, bytearray)):
+        digest.update(value)
+    elif isinstance(value, dict):
+        for key in sorted(value):
+            feed(key)
+            feed(value[key])
+    elif isinstance(value, list):
+        for item in value:
+            feed(item)
+    else:
+        digest.update(repr(value).encode())
+for batch in train.with_format("arrow").iter(batch_size=64):
+    for row in batch.to_pylist():
+        feed(row)
+print(f"stored_rows_sha256={digest.hexdigest()}")
 PY
 BASH
 ```
 
 </details>
 
-The measurements used one AMD Ryzen AI Max+ 395 workstation with 16 physical cores, outside the Halo image.
+The measurements used one AMD Ryzen AI Max+ 395 workstation with 16 physical cores, outside the Halo image. The command needs no GPU. On that workstation, one launch took 43 s on the base and 18 s with the change, after a one-time 2.6 GB download. Both printed the same stored-row digest.
 
 ## What it builds on
 
@@ -112,4 +120,4 @@ The map uses private lazy-row attributes in `datasets` 5.0.1, the version pinned
 
 <!-- Filled once per participant, after reading the Competition Terms and the README of this branch. -->
 
-- Rules read and accepted by: <!-- @github-handle, YYYY-MM-DD -->
+- Rules read and accepted by: @10fra, 2026-12-04
